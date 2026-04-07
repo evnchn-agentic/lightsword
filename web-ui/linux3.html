@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LightSword Linux v3</title>
+    <style>
+        body { background: #0a0a0a; color: #00ff41; font-family: monospace; margin: 0; padding: 10px; }
+        #status { color: #4188ff; font-size: 11px; }
+        #screen_container { margin: 5px 0; }
+        #screen_container div { white-space: pre; font: 13px monospace; line-height: 15px; }
+        #screen_container canvas { display: none; }
+        input { background: #111; color: #00ff41; border: 1px solid #333; padding: 5px; width: 95%; font-family: monospace; }
+    </style>
+</head>
+<body>
+    <div id="status">Loading...</div>
+    <div id="screen_container"><div></div><canvas></canvas></div>
+    <input id="cmd" type="text" placeholder="command" autofocus>
+
+    <script src="v86/libv86.js"></script>
+    <script>
+    const SERVER = location.origin;
+    const status = document.getElementById('status');
+    const cmdInput = document.getElementById('cmd');
+    let bootStart = performance.now();
+    let serialLog = '';
+    let booted = false;
+
+    async function phoneHome(path, data) {
+        try { await fetch(`${SERVER}${path}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data) }); } catch(e) {}
+    }
+
+    var emulator = new V86({
+        wasm_path: "v86/v86.wasm",
+        memory_size: 32 * 1024 * 1024,
+        vga_memory_size: 2 * 1024 * 1024,
+        screen_container: document.getElementById("screen_container"),
+        bios: { url: "v86/seabios.bin" },
+        vga_bios: { url: "v86/vgabios.bin" },
+        cdrom: { url: "v86/linux.iso" },
+        autostart: true,
+    });
+
+    emulator.add_listener("serial0-output-byte", function(byte) {
+        serialLog += String.fromCharCode(byte);
+        if (!booted && serialLog.includes('~%')) {
+            booted = true;
+            const bootSec = ((performance.now() - bootStart) / 1000).toFixed(1);
+            status.textContent = `Booted in ${bootSec}s — type commands below`;
+            phoneHome('/linux3/booted', { boot_s: bootSec });
+
+            /* Auto-run benchmark commands after boot */
+            setTimeout(() => {
+                const cmds = [
+                    'uname -a',
+                    'cat /proc/cpuinfo | head -10',
+                    'free -m',
+                    'time dd if=/dev/zero of=/tmp/test bs=1M count=10 2>&1',
+                ];
+                cmds.forEach((cmd, i) => {
+                    setTimeout(() => emulator.serial0_send(cmd + '\n'), i * 3000);
+                });
+                /* Collect results after all commands */
+                setTimeout(() => {
+                    phoneHome('/linux3/benchmark', {
+                        serial: serialLog.slice(-2000),
+                        elapsed_s: ((performance.now() - bootStart)/1000).toFixed(0)
+                    });
+                }, cmds.length * 3000 + 5000);
+            }, 2000);
+        }
+    });
+
+    /* Send commands */
+    cmdInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            emulator.serial0_send(cmdInput.value + '\n');
+            cmdInput.value = '';
+        }
+    });
+
+    /* Periodic reports */
+    setInterval(() => {
+        const elapsed = ((performance.now() - bootStart) / 1000).toFixed(0);
+        if (!booted) status.textContent = `Booting... ${elapsed}s`;
+        phoneHome('/linux3/heartbeat', { chars: serialLog.length, elapsed_s: elapsed, booted });
+    }, 15000);
+
+    phoneHome('/linux3/start', { ts: Date.now() });
+    </script>
+</body>
+</html>

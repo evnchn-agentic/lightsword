@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LightSword Native JIT</title>
+    <style>
+        body { background: #0a0a0a; color: #00ff41; font-family: monospace; padding: 15px; }
+        .ok { color: #00ff41; } .err { color: #ff4141; } .info { color: #4188ff; }
+        pre { font-size: 12px; max-height: 60vh; overflow-y: auto; }
+        input, textarea { background: #111; color: #00ff41; border: 1px solid #333; padding: 5px; width: 95%; font-family: monospace; }
+        textarea { height: 80px; font-size: 12px; }
+        button { background: #003300; color: #00ff41; border: 1px solid #00ff41; padding: 8px 16px; font-family: monospace; cursor: pointer; margin: 5px 0; }
+        button:active { background: #005500; }
+        h2 { font-size: 14px; margin: 10px 0 5px; }
+    </style>
+</head>
+<body>
+    <h1 style="font-size:16px">LightSword Native JIT</h1>
+    <div id="status" class="info">Checking bridge...</div>
+
+    <h2>Quick Tests</h2>
+    <button onclick="runTest('return42')">Return 42</button>
+    <button onclick="runTest('fib10')">Fib(10)=89</button>
+    <button onclick="runTest('fib20')">Fib(20)=10946</button>
+    <button onclick="runTest('benchmark')">Benchmark</button>
+
+    <h2>Custom ARM64 Hex</h2>
+    <textarea id="hexInput" placeholder="Enter ARM64 hex (e.g. 400580D2C0035FD6 for mov x0,#42; ret)">400580D2C0035FD6</textarea>
+    <button onclick="runCustom()">Execute</button>
+
+    <h2>Output</h2>
+    <pre id="log"></pre>
+
+<script>
+const SERVER = location.origin;
+const log = document.getElementById('log');
+const statusEl = document.getElementById('status');
+
+function emit(msg, cls='info') {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    log.insertBefore(d, log.firstChild);
+}
+
+async function jitExec(hex) {
+    /* Send hex to dev server, which writes it to the iPad filesystem */
+    const r = await fetch(`${SERVER}/jit/exec`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hex })
+    });
+    return await r.json();
+}
+
+const TESTS = {
+    return42: {
+        hex: '400580D2C0035FD6',
+        desc: 'mov x0, #42; ret',
+        expected: 42
+    },
+    fib10: {
+        hex: '000080D2210080D2420180D20300018BE00301AAE10303AA420400F181FFFF54E00301AAC0035FD6',
+        desc: 'fibonacci(10)',
+        expected: 89
+    },
+    fib20: {
+        hex: '000080D2210080D2820280D20300018BE00301AAE10303AA420400F181FFFF54E00301AAC0035FD6',
+        desc: 'fibonacci(20)',
+        expected: 10946
+    },
+    benchmark: null /* special */
+};
+
+async function runTest(name) {
+    if (name === 'benchmark') {
+        await runBenchmark();
+        return;
+    }
+    const test = TESTS[name];
+    emit(`Running: ${test.desc}...`);
+    const result = await jitExec(test.hex);
+    if (result.ok) {
+        const pass = result.result === test.expected;
+        emit(`Result: ${result.result} (expected ${test.expected}) ${pass ? 'PASS' : 'FAIL'}`,
+             pass ? 'ok' : 'err');
+    } else {
+        emit(`Error: ${result.error}`, 'err');
+    }
+}
+
+async function runBenchmark() {
+    emit('Running benchmark: 1000x fibonacci(20) via native JIT...');
+    const start = performance.now();
+    let results = [];
+    for (let i = 0; i < 100; i++) {
+        const r = await jitExec(TESTS.fib20.hex);
+        results.push(r.result);
+    }
+    const elapsed = performance.now() - start;
+    const allCorrect = results.every(r => r === 10946);
+    emit(`100 native JIT calls in ${elapsed.toFixed(0)}ms (${(100/elapsed*1000).toFixed(0)} calls/sec)`, allCorrect ? 'ok' : 'err');
+    emit(`All results correct: ${allCorrect}`, allCorrect ? 'ok' : 'err');
+    emit(`Overhead per call: ${(elapsed/100).toFixed(1)}ms (includes file I/O)`, 'info');
+
+    /* Compare with pure JS */
+    const jsStart = performance.now();
+    function jsFib(n) { let a=0,b=1; for(let i=0;i<n;i++){let t=a+b;a=b;b=t;} return b; }
+    for (let i = 0; i < 1000000; i++) jsFib(20);
+    const jsMs = performance.now() - jsStart;
+    emit(`JS fib(20) x 1M: ${jsMs.toFixed(0)}ms`, 'info');
+    emit(`(File I/O dominates native JIT overhead — raw execution is nanoseconds)`, 'info');
+}
+
+async function runCustom() {
+    const hex = document.getElementById('hexInput').value.replace(/\s/g, '');
+    emit(`Executing custom hex: ${hex}`);
+    const result = await jitExec(hex);
+    if (result.ok) {
+        emit(`Result: ${result.result} (${result.code_bytes} bytes)`, 'ok');
+    } else {
+        emit(`Error: ${result.error}`, 'err');
+    }
+}
+
+/* Check bridge status */
+async function checkBridge() {
+    try {
+        const r = await fetch(`${SERVER}/jit/status`);
+        const data = await r.json();
+        if (data.ready) {
+            statusEl.textContent = 'Bridge: CONNECTED';
+            statusEl.className = 'ok';
+            emit('JIT bridge connected — ready for native ARM64 execution', 'ok');
+        } else {
+            statusEl.textContent = 'Bridge: NOT READY';
+            statusEl.className = 'err';
+        }
+    } catch(e) {
+        statusEl.textContent = 'Bridge: ERROR - ' + e.message;
+        statusEl.className = 'err';
+    }
+}
+checkBridge();
+</script>
+</body>
+</html>

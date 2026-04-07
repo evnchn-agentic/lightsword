@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>LightSword</title>
+    <link rel="manifest" href="manifest.json">
+    <style>
+        body { background: #0a0a0a; color: #00ff41; font-family: monospace; padding: 20px; }
+        pre { white-space: pre-wrap; word-break: break-all; }
+        #log { margin-top: 10px; font-size: 12px; max-height: 70vh; overflow-y: auto; }
+        h1 { color: #00ff41; font-size: 18px; }
+        .ok { color: #00ff41; }
+        .err { color: #ff4141; }
+        .info { color: #4188ff; }
+    </style>
+</head>
+<body>
+    <h1>LightSword v0.1</h1>
+    <pre id="log"></pre>
+    <script>
+    const SERVER = location.origin;
+    const log = document.getElementById('log');
+
+    function emit(msg, cls = 'info') {
+        const line = document.createElement('div');
+        line.className = cls;
+        line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+        log.appendChild(line);
+        log.scrollTop = log.scrollHeight;
+    }
+
+    async function phoneHome(path, data) {
+        try {
+            const r = await fetch(`${SERVER}${path}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            return await r.json();
+        } catch (e) {
+            emit(`Phone home failed: ${e.message}`, 'err');
+            return null;
+        }
+    }
+
+    async function probe() {
+        emit('LightSword probe starting...');
+
+        // 1. Basic environment info
+        const env = {
+            userAgent: navigator.userAgent,
+            platform: navigator.platform,
+            hardwareConcurrency: navigator.hardwareConcurrency,
+            deviceMemory: navigator.deviceMemory,
+            maxTouchPoints: navigator.maxTouchPoints,
+            screen: { w: screen.width, h: screen.height, dpr: devicePixelRatio },
+            webgl: (() => {
+                try {
+                    const c = document.createElement('canvas');
+                    const gl = c.getContext('webgl2') || c.getContext('webgl');
+                    return gl ? gl.getParameter(gl.RENDERER) : 'none';
+                } catch(e) { return 'error'; }
+            })()
+        };
+        emit(`UA: ${env.userAgent}`);
+        emit(`Platform: ${env.platform}, Cores: ${env.hardwareConcurrency}`);
+        await phoneHome('/probe/env', env);
+
+        // 2. Check OPFS support
+        let opfsOk = false;
+        try {
+            const root = await navigator.storage.getDirectory();
+            const testFile = await root.getFileHandle('lightsword-test', { create: true });
+            const writable = await testFile.createWritable();
+            await writable.write('LightSword OPFS test');
+            await writable.close();
+            const file = await testFile.getFile();
+            const text = await file.text();
+            opfsOk = text === 'LightSword OPFS test';
+            emit(`OPFS: ${opfsOk ? 'WORKING' : 'FAILED'}`, opfsOk ? 'ok' : 'err');
+            await root.removeEntry('lightsword-test');
+        } catch(e) {
+            emit(`OPFS: NOT AVAILABLE — ${e.message}`, 'err');
+        }
+        await phoneHome('/probe/opfs', { ok: opfsOk });
+
+        // 3. Check Service Worker support
+        let swOk = false;
+        try {
+            if ('serviceWorker' in navigator) {
+                const reg = await navigator.serviceWorker.register('sw.js');
+                swOk = true;
+                emit('Service Worker: REGISTERED', 'ok');
+            } else {
+                emit('Service Worker: NOT SUPPORTED', 'err');
+            }
+        } catch(e) {
+            emit(`Service Worker: FAILED — ${e.message}`, 'err');
+        }
+        await phoneHome('/probe/sw', { ok: swOk });
+
+        // 4. Check MAP_JIT / JIT indicators
+        // We can't directly test MAP_JIT from JS, but we can test if JIT is active
+        // by timing a hot loop (JIT'd code runs orders of magnitude faster)
+        const jitTest = (() => {
+            const start = performance.now();
+            let sum = 0;
+            for (let i = 0; i < 10_000_000; i++) sum += i;
+            const elapsed = performance.now() - start;
+            return { elapsed_ms: elapsed, sum, jit_likely: elapsed < 100 };
+        })();
+        emit(`JIT probe: ${jitTest.elapsed_ms.toFixed(1)}ms for 10M ops — ${jitTest.jit_likely ? 'JIT ACTIVE' : 'possibly interpreted'}`,
+             jitTest.jit_likely ? 'ok' : 'err');
+        await phoneHome('/probe/jit', jitTest);
+
+        // 5. Check WebAssembly support
+        let wasmOk = false;
+        try {
+            const bytes = new Uint8Array([0,97,115,109,1,0,0,0]);
+            const mod = new WebAssembly.Module(bytes);
+            wasmOk = mod instanceof WebAssembly.Module;
+            emit(`WebAssembly: ${wasmOk ? 'SUPPORTED' : 'FAILED'}`, wasmOk ? 'ok' : 'err');
+        } catch(e) {
+            emit(`WebAssembly: NOT AVAILABLE — ${e.message}`, 'err');
+        }
+        await phoneHome('/probe/wasm', { ok: wasmOk });
+
+        // 6. Storage quota
+        try {
+            const est = await navigator.storage.estimate();
+            const quotaMB = (est.quota / 1e6).toFixed(0);
+            const usedMB = (est.usage / 1e6).toFixed(2);
+            emit(`Storage quota: ${quotaMB}MB available, ${usedMB}MB used`, 'info');
+            await phoneHome('/probe/storage', est);
+        } catch(e) {
+            emit(`Storage estimate: ${e.message}`, 'err');
+        }
+
+        emit('--- Probe complete ---', 'ok');
+        await phoneHome('/probe/done', { timestamp: Date.now() });
+    }
+
+    probe();
+    </script>
+</body>
+</html>

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LightSword JIT v2 — Direct JSC</title>
+    <style>
+        body { background: #0a0a0a; color: #00ff41; font-family: monospace; padding: 15px; }
+        .ok { color: #00ff41; } .err { color: #ff4141; } .info { color: #4188ff; } .warn { color: #ffaa00; }
+        pre { font-size: 11px; max-height: 50vh; overflow-y: auto; }
+        button { background: #003300; color: #00ff41; border: 1px solid #00ff41; padding: 8px 16px; font-family: monospace; margin: 3px; }
+        textarea { background: #111; color: #00ff41; border: 1px solid #333; padding: 5px; width: 95%; font-family: monospace; height: 60px; font-size: 12px; }
+        h2 { font-size: 13px; margin: 8px 0 4px; }
+    </style>
+</head>
+<body>
+    <h1 style="font-size:16px">LightSword Native JIT</h1>
+    <div id="status" class="info">Checking bridge...</div>
+
+    <h2>Direct JSC Bridge</h2>
+    <button onclick="checkDirect()">Check __lightsword_ping</button>
+    <button onclick="directJIT('400580D2C0035FD6')">Return 42</button>
+    <button onclick="directJIT('000080D2210080D2420180D20300018BE00301AAE10303AA420400F181FFFF54E00301AAC0035FD6')">Fib(10)=89</button>
+    <button onclick="runDirectBenchmark()">Benchmark (1M calls)</button>
+
+    <h2>Custom ARM64 Hex</h2>
+    <textarea id="hexInput">400580D2C0035FD6</textarea>
+    <button onclick="directJIT(document.getElementById('hexInput').value.replace(/\\s/g,''))">Execute</button>
+
+    <h2>File-based Bridge (fallback)</h2>
+    <button onclick="relayJIT('400580D2C0035FD6')">Return 42 (relay)</button>
+    <button onclick="relayJIT('000080D2210080D2420180D20300018BE00301AAE10303AA420400F181FFFF54E00301AAC0035FD6')">Fib(10) (relay)</button>
+    <button onclick="relayBenchmark()">Relay Benchmark</button>
+
+    <pre id="log"></pre>
+
+<script>
+const SERVER = location.origin;
+const RELAY = 'http://" + location.hostname + ":18064'; // Direct FIFO relay on iPad
+const log = document.getElementById('log');
+const statusEl = document.getElementById('status');
+
+function emit(msg, cls='info') {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    log.insertBefore(d, log.firstChild);
+}
+
+/* Check if direct JSC bridge is available */
+function checkDirect() {
+    if (typeof __lightsword_ping === 'function') {
+        const r = __lightsword_ping();
+        emit(`__lightsword_ping() = ${r} — DIRECT JSC BRIDGE ACTIVE!`, 'ok');
+        statusEl.textContent = 'Direct JSC Bridge: ACTIVE';
+        statusEl.className = 'ok';
+        return true;
+    } else {
+        emit('__lightsword_ping not found — requesting injection...', 'warn');
+        requestInjection();
+        return false;
+    }
+}
+
+/* Request the tweak to inject JSC functions */
+async function requestInjection() {
+    emit('Triggering injection via file...', 'info');
+    await fetch(`${SERVER}/jit/trigger-inject`, { method: 'POST' });
+    /* Wait and retry */
+    for (let i = 0; i < 10; i++) {
+        await new Promise(r => setTimeout(r, 200));
+        if (typeof __lightsword_ping === 'function') {
+            emit('Injection successful!', 'ok');
+            statusEl.textContent = 'Direct JSC Bridge: ACTIVE';
+            statusEl.className = 'ok';
+            return;
+        }
+    }
+    emit('Direct injection not available — use file-based bridge', 'warn');
+    statusEl.textContent = 'File-based bridge only (direct JSC needs ObjC context hook)';
+    statusEl.className = 'warn';
+}
+
+/* Direct JSC call — zero overhead */
+function directJIT(hex) {
+    if (typeof __lightsword_jit !== 'function') {
+        emit('Direct bridge not available, falling back to file', 'warn');
+        fileJIT(hex);
+        return;
+    }
+    const start = performance.now();
+    const result = __lightsword_jit(hex);
+    const ms = performance.now() - start;
+    emit(`Direct JIT: ${result} (${ms.toFixed(3)}ms)`, result >= 0 ? 'ok' : 'err');
+}
+
+/* Direct benchmark */
+async function runDirectBenchmark() {
+    if (typeof __lightsword_jit !== 'function') {
+        emit('Direct bridge not available for benchmark', 'err');
+        return;
+    }
+    const hex = '000080D2210080D2820280D20300018BE00301AAE10303AA420400F181FFFF54E00301AAC0035FD6'; // fib(20)
+
+    emit('Warming up...', 'info');
+    for (let i = 0; i < 100; i++) __lightsword_jit(hex);
+
+    emit('Running 1M native JIT calls...', 'info');
+    const start = performance.now();
+    let sum = 0;
+    for (let i = 0; i < 1000000; i++) {
+        sum += __lightsword_jit(hex);
+    }
+    const elapsed = performance.now() - start;
+
+    emit(`1M native JIT calls: ${elapsed.toFixed(0)}ms`, 'ok');
+    emit(`  = ${(1000000/elapsed*1000).toFixed(0)} calls/sec`, 'ok');
+    emit(`  = ${(elapsed/1000000*1000).toFixed(3)}µs per call`, 'ok');
+    emit(`  sum=${sum} (expected ${10946*1000000})`, sum === 10946*1000000 ? 'ok' : 'err');
+
+    /* Compare with pure JS */
+    function jsFib(n) { let a=0,b=1; for(let i=0;i<n;i++){let t=a+b;a=b;b=t;} return b; }
+    const jsStart = performance.now();
+    let jsSum = 0;
+    for (let i = 0; i < 1000000; i++) jsSum += jsFib(20);
+    const jsMs = performance.now() - jsStart;
+    emit(`JS fib(20) x 1M: ${jsMs.toFixed(0)}ms`, 'info');
+    emit(`Native/JS ratio: ${(jsMs/elapsed).toFixed(1)}x`, elapsed < jsMs ? 'ok' : 'warn');
+
+    fetch(`${SERVER}/benchmark/direct-jit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ native_ms: elapsed, js_ms: jsMs, ratio: jsMs/elapsed, sum })
+    });
+}
+
+/* FIFO relay JIT — direct to iPad:18064 */
+async function relayJIT(hex) {
+    try {
+        const start = performance.now();
+        const r = await fetch(`${RELAY}/jit`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hex })
+        });
+        const data = await r.json();
+        const ms = performance.now() - start;
+        emit(`Relay JIT: ${data.result} (${ms.toFixed(0)}ms)`, data.ok ? 'ok' : 'err');
+        return data;
+    } catch(e) {
+        emit(`Relay error: ${e.message} — falling back to SSH proxy`, 'err');
+        return fileJIT(hex);
+    }
+}
+
+/* SSH proxy JIT (fallback) */
+async function fileJIT(hex) {
+    const r = await fetch(`${SERVER}/jit/exec`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hex })
+    });
+    const data = await r.json();
+    emit(`SSH JIT: ${JSON.stringify(data)}`, data.ok ? 'ok' : 'err');
+    return data;
+}
+
+/* Relay benchmark */
+async function relayBenchmark() {
+    emit('Running relay benchmark: 100 JIT calls via FIFO relay...');
+    const hex = '000080D2210080D2820280D20300018BE00301AAE10303AA420400F181FFFF54E00301AAC0035FD6'; // fib(20)
+    const start = performance.now();
+    let sum = 0, ok = 0;
+    for (let i = 0; i < 100; i++) {
+        try {
+            const r = await fetch(`${RELAY}/jit`, {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({hex})
+            });
+            const d = await r.json();
+            if (d.ok) { sum += d.result; ok++; }
+        } catch(e) {}
+    }
+    const elapsed = performance.now() - start;
+    emit(`100 relay JIT calls: ${elapsed.toFixed(0)}ms (${(100/elapsed*1000).toFixed(0)} calls/sec)`, 'ok');
+    emit(`  avg: ${(elapsed/100).toFixed(0)}ms per call`, 'info');
+    emit(`  correct: ${ok}/100, sum=${sum} (expected ${10946*100})`, sum===10946*100?'ok':'err');
+
+    /* Compare JS */
+    function jsFib(n){let a=0,b=1;for(let i=0;i<n;i++){let t=a+b;a=b;b=t;}return b;}
+    const js0=performance.now(); let js=0;
+    for(let i=0;i<1000000;i++)js+=jsFib(20);
+    const jsMs=performance.now()-js0;
+    emit(`JS fib(20) x 1M: ${jsMs.toFixed(0)}ms (${(1000000/jsMs*1000).toFixed(0)} calls/sec)`, 'info');
+
+    fetch(`${SERVER}/benchmark/relay`, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({relay_ms:elapsed, js_ms:jsMs, ok, sum})
+    });
+}
+
+/* Initial check */
+setTimeout(checkDirect, 500);
+setTimeout(() => {
+    fetch(`${RELAY}/ping`).then(r=>r.json()).then(d=>{
+        emit(`Relay: ${JSON.stringify(d)}`, 'ok');
+    }).catch(e => emit(`Relay not reachable: ${e.message}`, 'warn'));
+}, 1000);
+</script>
+</body>
+</html>

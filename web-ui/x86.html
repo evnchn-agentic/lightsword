@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>LightSword — x86 Linux on iOS</title>
+    <style>
+        body { background:#0a0a0a; color:#00ff41; font-family:monospace; padding:12px; margin:0; }
+        h1 { font-size:16px; margin:5px 0; }
+        h2 { font-size:12px; color:#4188ff; margin:8px 0 3px; }
+        .ok{color:#00ff41}.err{color:#ff4141}.info{color:#4188ff}.dim{color:#666}
+        pre { font-size:12px; background:#111; padding:10px; border:1px solid #333; white-space:pre-wrap; word-break:break-word; max-height:55vh; overflow-y:auto; min-height:80px; margin:5px 0; }
+        button { background:#003300; color:#00ff41; border:1px solid #00ff41; padding:8px 14px; font-family:monospace; margin:3px; font-size:12px; }
+        button:active { background:#005500; }
+        .grid { display:flex; flex-wrap:wrap; gap:4px; }
+        #status { font-size:11px; margin:3px 0; }
+    </style>
+</head>
+<body>
+<h1>LightSword — x86 Linux on iOS</h1>
+<div id="status" class="info">Connecting...</div>
+
+<h2>Run x86-64 Linux Binaries in Safari</h2>
+<div class="grid">
+    <button onclick="runX86('/tmp/hello86')">Hello World</button>
+    <button onclick="runX86('/tmp/printf86')">printf + libc</button>
+    <button onclick="runX86('/tmp/busybox-x86')">BusyBox (applet list)</button>
+</div>
+
+<h2>BusyBox Commands</h2>
+<div class="grid">
+    <button onclick="runBB('uname -a')">uname -a</button>
+    <button onclick="runBB('echo Hello from BusyBox on iOS!')">echo</button>
+    <button onclick="runBB('cat /etc/hostname')">cat hostname</button>
+    <button onclick="runBB('ls /')">ls /</button>
+    <button onclick="runBB('date')">date</button>
+    <button onclick="runBB('uptime')">uptime</button>
+    <button onclick="runBB('free')">free</button>
+    <button onclick="runBB('whoami')">whoami</button>
+    <button onclick="runBB('id')">id</button>
+</div>
+
+<h2>Custom Command</h2>
+<div style="display:flex;gap:4px;align-items:center">
+    <span style="color:#4188ff">busybox</span>
+    <input id="cmd" type="text" value="echo Hello World" style="flex:1;background:#111;color:#00ff41;border:1px solid #333;padding:6px;font-family:monospace;font-size:13px">
+    <button onclick="runBB(document.getElementById('cmd').value)">Run</button>
+</div>
+
+<h2>Output</h2>
+<pre id="output">Tap a button to run x86-64 Linux binaries natively on iOS via Safari.</pre>
+
+<div class="dim" style="font-size:10px;margin-top:10px">
+    Powered by <a href="https://github.com/jart/blink" style="color:#4188ff">jart/blink</a> (ISC License) running as a Safari WebContent tweak.
+    x86-64 instructions interpreted on ARM64 with full Linux syscall translation.
+</div>
+
+<script>
+const RELAY = 'http://" + location.hostname + ":18064';
+const output = document.getElementById('output');
+const status = document.getElementById('status');
+
+async function runX86(path) {
+    output.textContent = `Loading ${path}...\n`;
+    try {
+        const t0 = performance.now();
+        const r = await fetch(`${RELAY}/api`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({cmd:'elf', path})
+        });
+        const d = await r.json();
+        const ms = performance.now() - t0;
+        if (d.ok) {
+            // Strip blink info lines (start with I or E followed by date)
+            let out = d.output.replace(/^[IE]\d{4}-\d{2}-\d{2}.*\n/gm, '');
+            output.textContent = out + `\n[exit ${d.exit_code}, ${ms.toFixed(0)}ms]`;
+        } else {
+            output.textContent = `Error: ${d.error}`;
+        }
+    } catch(e) {
+        output.textContent = `Network error: ${e.message}\n\nMake sure:\n1. iPad relay is running (python3 /tmp/ipad-relay.py)\n2. Safari was restarted after tweak install`;
+    }
+}
+
+async function runBB(cmd) {
+    output.textContent = `$ busybox ${cmd}\n\n`;
+    // Write a wrapper script that runs busybox with args
+    // Since blink only takes a binary path, we need to use busybox's symlink behavior
+    // BusyBox checks argv[0] to decide which applet to run
+    // For now, create a temp script
+    try {
+        const t0 = performance.now();
+        // Use the relay to write a script, then run it
+        // Actually, simpler: tell the relay to pass args to blink
+        const r = await fetch(`${RELAY}/api`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({cmd:'x86cmd', binary:'/tmp/busybox-x86', args: cmd})
+        });
+        const d = await r.json();
+        const ms = performance.now() - t0;
+        if (d.ok) {
+            let out = d.output.replace(/^[IE]\d{4}-\d{2}-\d{2}.*\n/gm, '');
+            output.textContent += out + `\n[exit ${d.exit_code}, ${ms.toFixed(0)}ms]`;
+        } else {
+            // Fallback: try via shell script
+            output.textContent += `Error: ${d.error}\n\n(BusyBox command execution needs relay update — use the plain buttons above for now)`;
+        }
+    } catch(e) {
+        output.textContent += `Error: ${e.message}`;
+    }
+}
+
+// Check connectivity
+fetch(`${RELAY}/ping`).then(r=>r.json()).then(d=>{
+    status.textContent = 'Connected to LightSword x86 emulator';
+    status.className = 'ok';
+}).catch(e=>{
+    status.textContent = 'Relay offline — start ipad-relay.py on iPad';
+    status.className = 'err';
+});
+</script>
+</body>
+</html>

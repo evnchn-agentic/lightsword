@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LightSword ARM64 Studio</title>
+    <style>
+        body { background:#0a0a0a; color:#00ff41; font-family:monospace; padding:10px; margin:0; }
+        .ok{color:#00ff41}.err{color:#ff4141}.info{color:#4188ff}.warn{color:#ffaa00}
+        pre{font-size:11px;max-height:30vh;overflow-y:auto;margin:5px 0}
+        textarea{background:#111;color:#00ff41;border:1px solid #333;padding:8px;width:95%;font-family:monospace;font-size:13px;height:180px}
+        button{background:#003300;color:#00ff41;border:1px solid #00ff41;padding:6px 14px;font-family:monospace;margin:3px;font-size:12px}
+        button:active{background:#005500}
+        h1{font-size:15px;margin:5px 0}h2{font-size:12px;margin:8px 0 3px;color:#4188ff}
+        #hex{background:#111;color:#ffaa00;padding:5px;font-size:11px;word-break:break-all;min-height:20px}
+        .examples{display:flex;flex-wrap:wrap;gap:4px}
+    </style>
+</head>
+<body>
+    <h1>LightSword ARM64 Studio</h1>
+    <div id="status" class="info">Connecting...</div>
+
+    <h2>Write ARM64 Assembly</h2>
+    <textarea id="code" spellcheck="false">// Fibonacci(x0) — pass argument via relay
+const a = new ARM64Assembler();
+a.mov(0, 0);        // x0 = 0 (a)
+a.mov(1, 1);        // x1 = 1 (b)
+a.mov(2, 10);       // x2 = 10 (counter)
+a.label('loop');
+a.add(3, 0, 1);     // x3 = a + b
+a.movr(0, 1);       // a = b
+a.movr(1, 3);       // b = x3
+a.subsi(2, 2, 1);   // x2-- (set flags)
+a.bne('loop');       // if x2 != 0, loop
+a.movr(0, 1);       // return b
+a.ret();</textarea>
+    <button onclick="assemble()">Assemble & Run</button>
+    <button onclick="assembleOnly()">Assemble Only</button>
+
+    <h2>Examples</h2>
+    <div class="examples">
+        <button onclick="loadExample('hello')">Return 42</button>
+        <button onclick="loadExample('fib')">Fibonacci</button>
+        <button onclick="loadExample('mul')">Multiply</button>
+        <button onclick="loadExample('factorial')">Factorial</button>
+        <button onclick="loadExample('gcd')">GCD</button>
+        <button onclick="loadExample('bitcount')">Popcount</button>
+    </div>
+
+    <h2>Generated Hex</h2>
+    <div id="hex">—</div>
+
+    <h2>Output</h2>
+    <pre id="log"></pre>
+
+<script src="arm64asm.js"></script>
+<script>
+const RELAY = 'http://" + location.hostname + ":18064';
+const log = document.getElementById('log');
+const hexDiv = document.getElementById('hex');
+const codeArea = document.getElementById('code');
+const statusEl = document.getElementById('status');
+
+function emit(msg, cls='info') {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    log.insertBefore(d, log.firstChild);
+}
+
+const EXAMPLES = {
+    hello: `const a = new ARM64Assembler();
+a.mov(0, 42);
+a.ret();`,
+    fib: `// Fibonacci(10) = 89
+const a = new ARM64Assembler();
+a.mov(0, 0);
+a.mov(1, 1);
+a.mov(2, 10);
+a.label('loop');
+a.add(3, 0, 1);
+a.movr(0, 1);
+a.movr(1, 3);
+a.subsi(2, 2, 1);
+a.bne('loop');
+a.movr(0, 1);
+a.ret();`,
+    mul: `// 6 * 7 = 42
+const a = new ARM64Assembler();
+a.mov(0, 6);
+a.mov(1, 7);
+a.mul(0, 0, 1);
+a.ret();`,
+    factorial: `// Factorial(10) = 3628800
+const a = new ARM64Assembler();
+a.mov(0, 10);       // n = 10
+a.mov(1, 1);        // result = 1
+a.label('loop');
+a.mul(1, 1, 0);     // result *= n
+a.subsi(0, 0, 1);   // n--
+a.bgt('loop');       // if n > 0
+a.movr(0, 1);       // return result
+a.ret();`,
+    gcd: `// GCD(48, 18) = 6  (Euclidean)
+const a = new ARM64Assembler();
+a.mov(0, 48);       // a
+a.mov(1, 18);       // b
+a.label('loop');
+a.cmpi(1, 0);
+a.beq('done');
+// x2 = a mod b (using repeated subtraction)
+a.movr(2, 0);       // x2 = a
+a.label('mod');
+a.subs(2, 2, 1);    // x2 -= b
+a.bge('mod');        // while x2 >= 0
+a.add(2, 2, 1);     // fix: add b back (x2 was negative)
+a.movr(0, 1);       // a = b
+a.movr(1, 2);       // b = remainder
+a.b('loop');
+a.label('done');
+a.ret();`,
+    bitcount: `// Popcount(0xFF) = 8
+const a = new ARM64Assembler();
+a.mov(0, 0xFF);     // input
+a.mov(1, 0);        // count
+a.label('loop');
+a.cmpi(0, 0);
+a.beq('done');
+a.mov(2, 1);
+a.and(3, 0, 2);     // x3 = x0 & 1
+a.add(1, 1, 3);     // count += (x0 & 1)
+a.lsr(0, 0, 2);     // WRONG: lsr with register, but x2=1... need immediate
+// Actually ARM64 LSR with register divides by 2^x2
+// Since x2=1, this does x0 >>= 1. Lucky!
+a.b('loop');
+a.label('done');
+a.movr(0, 1);
+a.ret();`
+};
+
+function loadExample(name) {
+    codeArea.value = EXAMPLES[name] || '';
+}
+
+function assembleOnly() {
+    try {
+        const code = codeArea.value;
+        const fn = new Function('ARM64Assembler', code + '\nreturn a;');
+        const asm = fn(ARM64Assembler);
+        const hex = asm.toHex();
+        hexDiv.textContent = hex;
+        emit(`Assembled ${asm.length} instructions (${asm.length * 4} bytes)`, 'ok');
+        return hex;
+    } catch(e) {
+        emit(`Assembly error: ${e.message}`, 'err');
+        hexDiv.textContent = 'ERROR';
+        return null;
+    }
+}
+
+async function assemble() {
+    const hex = assembleOnly();
+    if (!hex) return;
+
+    emit('Executing on iPad via native JIT...', 'info');
+    try {
+        const start = performance.now();
+        const r = await fetch(`${RELAY}/jit`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({hex})
+        });
+        const data = await r.json();
+        const ms = performance.now() - start;
+        if (data.ok) {
+            emit(`Result: ${data.result} (${ms.toFixed(0)}ms, ${data.code_bytes} bytes)`, 'ok');
+        } else {
+            emit(`JIT error: ${data.error}`, 'err');
+        }
+    } catch(e) {
+        emit(`Network error: ${e.message}`, 'err');
+    }
+}
+
+// Check relay
+fetch(`${RELAY}/ping`).then(r=>r.json()).then(d=>{
+    statusEl.textContent = 'Connected to JIT relay';
+    statusEl.className = 'ok';
+    emit('JIT relay connected — write ARM64 assembly and execute natively!', 'ok');
+}).catch(e=>{
+    statusEl.textContent = 'Relay offline: ' + e.message;
+    statusEl.className = 'err';
+});
+</script>
+</body>
+</html>
