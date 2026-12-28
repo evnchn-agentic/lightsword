@@ -12,6 +12,35 @@
 
 ---
 
+## Try it now: no jailbreak, no exploit
+
+`web-ui/linux.html` boots Linux in an ordinary browser, including Safari on an iPhone that is not jailbroken. It uses [v86](https://github.com/copy/v86), a PC emulator written in WebAssembly, so it needs nothing from the rest of this project.
+
+```
+python3 -m http.server -d web-ui
+```
+
+Open <http://localhost:8000/linux.html>. After the first visit it also opens with no network. (Service workers need HTTPS or `localhost`, so offline use on a phone needs an HTTPS address.)
+
+It is a 32-bit Linux 4.16 with BusyBox. It has no network, forgets everything on reload, and full-screen programs such as `vi` draw badly.
+
+### What the exploit would buy
+
+The rest of this README is about running code natively inside Safari. This is how the routes compare on one MacBook Air M4 (median of 5 runs, lower is better, [source](bench/bench.c)):
+
+| Route | Needs code execution in Safari? | SHA-256, 4 MB | fib(30) | Primes to 2M |
+|---|---|---|---|---|
+| **v86, the page above** (WebKit) | **no** | **406 ms** | **12 ms** | **15 ms** |
+| blink, JIT off (how this repo builds it) | yes | 2571 ms | 270 ms | 510 ms |
+| blink, JIT on (not working on iOS yet) | yes | 119 ms | 13 ms | 21 ms |
+| ARM64 native | yes | 9 ms | 2 ms | 4 ms |
+
+- **For x86 programs, the plain web page is 6 to 34 times faster than blink with its JIT off.** Safari already compiles WebAssembly to native code for every page.
+- **Getting blink's JIT working would gain 3.4x on SHA-256 and nothing on the other two.**
+- **Only the native ARM64 route is far faster**, and today it only loads small ARM64 programs.
+
+These are Mac timings, not iPad ones, so the ratios may differ on an A10. The v86 page itself booted on the iPad 6 in 29.9 s in April ([journal](journal.md)). v86 is a 32-bit PC and blink runs 64-bit Linux programs, so each got its own build of the same source.
+
 ## The Vision
 
 The iOS jailbreak scene has been effectively silent since iOS 17. Apple's layered defenses — PPL, SPTM, code signing, sandboxing — have made traditional jailbreaking nearly impossible on modern devices. But DarkSword proved that Safari's WebContent process can still be compromised, and that process has something valuable: Apple's own `com.apple.developer.cs.allow-jit` entitlement.
@@ -97,8 +126,9 @@ Linux iPad 4.5.0-blink-1.1.0 #1 NOJIT NOSOCK x86_64 GNU/Linux
 - [ ] **Interactive terminal** — stdin piping for live shell sessions in Safari
 - [ ] **Multi-command without restart** — blink state cleanup between runs
 - [ ] **DarkSword entry point** — replace jailbreak with exploit chain (needs iPad 7 + iOS 18.4-18.6)
-- [ ] **PWA packaging** — Service Worker + OPFS for offline persistence
-- [ ] **"Visit this page" demo** — the end goal: a URL that gives you a Linux terminal on any unpatched iPhone
+- [x] **Offline** — Service Worker caches `web-ui/linux.html` and everything it needs
+- [ ] **Saved files** — keep the guest's disk between visits (OPFS)
+- [x] **"Visit this page" demo** — `web-ui/linux.html` works on an iPhone with no exploit (tested in the iOS 26.5 simulator, not yet on a physical iPhone)
 
 ## Attribution
 

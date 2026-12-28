@@ -1,116 +1,115 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <title>LightSword Linux</title>
-    <style>
-        body { background: #0a0a0a; color: #00ff41; font-family: monospace; margin: 0; padding: 10px; }
-        #term { white-space: pre-wrap; font-size: 13px; line-height: 1.3; max-height: 80vh; overflow-y: auto; }
-        #status { color: #4188ff; margin-bottom: 10px; font-size: 12px; }
-        #screen_container canvas { display: none; }
-        #screen_container div { white-space: pre; font: 13px monospace; line-height: 15px; color: #00ff41; }
-        h1 { font-size: 16px; margin: 5px 0; }
-        input { background: #111; color: #00ff41; border: 1px solid #333; padding: 5px; width: 90%; font-family: monospace; font-size: 14px; }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>LightSword Linux</title>
+<link rel="manifest" href="manifest.json">
+<style>
+    * { box-sizing: border-box; }
+    body { background: #0a0a0a; color: #00ff41; font: 13px/1.35 ui-monospace, Menlo, monospace; margin: 0;
+           height: 100dvh; display: flex; flex-direction: column;
+           padding: env(safe-area-inset-top) 10px env(safe-area-inset-bottom); }
+    #status { color: #6aa0ff; padding: 8px 0; }
+    #term { flex: 1; min-height: 0; margin: 0; overflow-y: auto; font: inherit; white-space: pre-wrap; word-break: break-all; }
+    #keys { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 6px; }
+    button { background: #161616; color: inherit; border: 1px solid #333; border-radius: 6px; font: inherit;
+             min-height: 44px; padding: 0 12px; white-space: nowrap; }
+    /* 16px: anything smaller makes iOS zoom the page when the field gets focus */
+    #cmd { width: 100%; background: #111; color: inherit; border: 1px solid #333; border-radius: 6px;
+           font: 16px ui-monospace, Menlo, monospace; padding: 10px; margin-bottom: 8px; }
+    :disabled { opacity: .4; }
+</style>
 </head>
 <body>
-    <h1>LightSword Linux v0.1</h1>
-    <div id="status">Loading...</div>
-    <div id="screen_container">
-        <div></div>
-        <canvas></canvas>
-    </div>
-    <div id="term"></div>
-    <input id="cmd" type="text" placeholder="Type command + Enter" autofocus>
+<div id="status" role="status">Downloading Linux (10 MB, first time only)...</div>
+<pre id="term" tabindex="0" aria-label="Terminal output"></pre>
+<div id="keys">
+    <button data-send="&#3;">Ctrl-C</button>
+    <button id="up" aria-label="Previous command">↑</button>
+    <button data-run="uname -a">uname -a</button>
+    <button data-run="ls /bin">ls /bin</button>
+    <button data-run="uptime">uptime</button>
+</div>
+<input id="cmd" type="text" aria-label="Command" placeholder="type a command" enterkeyhint="send"
+       autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
 
-    <script src="v86/libv86.js"></script>
-    <script>
-    const SERVER = location.origin;
-    const status = document.getElementById('status');
-    const term = document.getElementById('term');
-    const cmdInput = document.getElementById('cmd');
-    let serialBuf = '';
-    let bootStart = performance.now();
+<script src="v86/libv86.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const status = $('status'), term = $('term'), cmd = $('cmd'), controls = [...document.querySelectorAll('button, input')];
+const started = performance.now();
+const history = [];
+let raw = '', booted = false, dirty = false;
 
-    async function phoneHome(path, data) {
-        try { await fetch(`${SERVER}${path}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data) }); } catch(e) {}
+controls.forEach(c => c.disabled = true);
+navigator.serviceWorker?.register('sw.js');
+
+const emulator = new V86({
+    wasm_path: 'v86/v86.wasm',
+    memory_size: 64 * 1024 * 1024,
+    vga_memory_size: 2 * 1024 * 1024,
+    bios: { url: 'v86/seabios.bin' },
+    vga_bios: { url: 'v86/vgabios.bin' },
+    cdrom: { url: 'v86/linux.iso' },
+    disable_keyboard: true,
+    disable_mouse: true,
+    autostart: true,
+});
+
+emulator.add_listener('emulator-started', () => { status.textContent = 'Starting Linux...'; });
+emulator.add_listener('download-error', e => { status.textContent = `Could not download ${e.file_name}. Reload to try again.`; });
+
+emulator.add_listener('serial0-output-byte', byte => {
+    raw += String.fromCharCode(byte);
+    if (!booted) {
+        if (!raw.endsWith('~% ')) return;
+        booted = true;
+        status.textContent = `Linux ready in ${((performance.now() - started) / 1000).toFixed(1)} s. It runs inside this page and forgets everything on reload.`;
+        controls.forEach(c => c.disabled = false);
+        raw = '';
+        emulator.serial0_send(`stty cols ${columns()}; clear\n`);
     }
+    if (!dirty) { dirty = true; requestAnimationFrame(render); }
+});
 
-    status.textContent = 'Initializing v86...';
+function columns() {
+    const probe = document.createElement('span');
+    probe.textContent = '0'.repeat(100);
+    probe.style.cssText = 'position:absolute;white-space:pre';
+    term.append(probe);
+    const width = probe.getBoundingClientRect().width / 100;
+    probe.remove();
+    return Math.max(20, Math.floor(term.clientWidth / width) - 1);
+}
 
-    var emulator = new V86({
-        wasm_path: "v86/v86.wasm",
-        memory_size: 32 * 1024 * 1024,
-        vga_memory_size: 2 * 1024 * 1024,
-        screen_container: document.getElementById("screen_container"),
-        bios: { url: "v86/seabios.bin" },
-        vga_bios: { url: "v86/vgabios.bin" },
-        cdrom: { url: "v86/linux.iso" },
-        autostart: true,
-        serial_container_xtermjs: null, /* no xterm.js */
-        disable_keyboard: false,
-        disable_mouse: true,
-    });
+// ponytail: line-based output only, so vi and top draw badly. Use xterm.js if full-screen programs matter.
+function render() {
+    dirty = false;
+    raw = raw.slice(raw.lastIndexOf('\x1b[J') + 1).slice(-50000);
+    const text = raw.replace(/^\[J/, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '');
+    let out = '';
+    for (const part of text.split(/(\x08)/)) out = part === '\x08' ? out.slice(0, -1) : out + part;
+    term.textContent = out;
+    term.scrollTop = term.scrollHeight;
+}
 
-    let booted = false;
+function run(line) {
+    if (line) history.push(line);
+    emulator.serial0_send(line + '\n');
+}
 
-    /* Capture serial output */
-    emulator.add_listener("serial0-output-byte", function(byte) {
-        const ch = String.fromCharCode(byte);
-        serialBuf += ch;
-        term.textContent += ch;
-        term.scrollTop = term.scrollHeight;
-
-        /* Detect boot complete */
-        if (!booted && (serialBuf.includes('login:') || serialBuf.includes('~ #') || serialBuf.includes('$ '))) {
-            booted = true;
-            const bootMs = performance.now() - bootStart;
-            status.textContent = `Linux booted in ${(bootMs/1000).toFixed(1)}s`;
-            phoneHome('/linux/boot', { boot_ms: bootMs, serial_length: serialBuf.length });
-        }
-    });
-
-    /* Show VGA text in terminal too */
-    emulator.add_listener("screen-put-char", function(row, col, chr, bg, fg) {
-        /* We rely on serial output instead */
-    });
-
-    /* Send commands via serial */
-    cmdInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
-            const cmd = cmdInput.value;
-            emulator.serial0_send(cmd + '\n');
-            cmdInput.value = '';
-            phoneHome('/linux/cmd', { cmd });
-        }
-    });
-
-    /* Also allow typing directly to serial */
-    document.addEventListener('keydown', function(e) {
-        if (document.activeElement === cmdInput) return;
-        if (e.key.length === 1) {
-            emulator.serial0_send(e.key);
-        } else if (e.key === 'Enter') {
-            emulator.serial0_send('\n');
-        }
-    });
-
-    /* Periodic status */
-    setInterval(async () => {
-        if (emulator.is_running && emulator.is_running()) {
-            const ips = emulator.get_instruction_counter && emulator.get_instruction_counter();
-            const elapsed = (performance.now() - bootStart) / 1000;
-            if (ips) {
-                const mips = (ips / elapsed / 1e6).toFixed(1);
-                status.textContent = `Running | ${mips} MIPS avg | ${(elapsed).toFixed(0)}s uptime`;
-            }
-        }
-    }, 5000);
-
-    status.textContent = 'Loading Linux image...';
-    phoneHome('/linux/start', { timestamp: Date.now(), userAgent: navigator.userAgent });
-    </script>
+cmd.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { run(cmd.value); cmd.value = ''; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); $('up').click(); }
+    if (e.key === 'c' && e.ctrlKey) emulator.serial0_send('\x03');
+});
+$('up').addEventListener('click', () => { if (history.length) history.unshift(cmd.value = history.pop()); });
+$('keys').addEventListener('click', e => {
+    if (e.target.dataset.run) run(e.target.dataset.run);
+    if (e.target.dataset.send) emulator.serial0_send(e.target.dataset.send);
+});
+</script>
 </body>
 </html>
