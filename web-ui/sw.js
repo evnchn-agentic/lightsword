@@ -1,7 +1,7 @@
 // Caches the whole Linux page, so it opens with no network after the first visit.
 // Paths are relative: the page also has to work from a subfolder such as /lightsword/web-ui/.
 const CACHE_NAME = 'lightsword-v2';
-const ASSETS = ['index.html', 'linux.html', 'manifest.json', 'v86/libv86.js', 'v86/v86.wasm',
+const ASSETS = ['./', 'index.html', 'linux.html', 'manifest.json', 'v86/libv86.js', 'v86/v86.wasm',
                 'v86/seabios.bin', 'v86/vgabios.bin', 'v86/linux.iso'];
 
 self.addEventListener('install', e => {

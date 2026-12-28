@@ -35,8 +35,8 @@ The rest of this README is about running code natively inside Safari. This is ho
 | blink, JIT on (not working on iOS yet) | yes | 119 ms | 13 ms | 21 ms |
 | ARM64 native | yes | 9 ms | 2 ms | 4 ms |
 
-- **For x86 programs, the plain web page is 6 to 34 times faster than blink with its JIT off.** Safari already compiles WebAssembly to native code for every page.
-- **Getting blink's JIT working would gain 3.4x on SHA-256 and nothing on the other two.**
+- **In these three tests, the plain web page is 6 to 34 times faster than blink with its JIT off.** Safari already compiles WebAssembly to native code for every page.
+- **Even with its JIT on, blink beats the web page only on SHA-256 (3.4x).** On the other two it is level or slower.
 - **Only the native ARM64 route is far faster**, and today it only loads small ARM64 programs.
 
 These are Mac timings, not iPad ones, so the ratios may differ on an A10. The v86 page itself booted on the iPad 6 in 29.9 s in April ([journal](journal.md)). v86 is a 32-bit PC and blink runs 64-bit Linux programs, so each got its own build of the same source.

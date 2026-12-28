@@ -52,4 +52,6 @@ with sync_playwright() as p, contextlib.closing(p.webkit.launch()) as browser:
     page.reload()
     boot(page)
     type_command(page, 'echo $((6*7))-offline', '42-offline')
+    page.goto(url.replace('linux.html', ''))  # the folder address must open offline too
+    assert page.title() == 'LightSword'
     print('offline: ok')
