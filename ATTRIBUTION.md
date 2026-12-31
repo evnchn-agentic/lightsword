@@ -31,8 +31,8 @@ This file tracks all third-party code, projects, and references used in LightSwo
 - **URL**: https://github.com/copy/v86
 - **License**: BSD 2-Clause
 - **What we use**: v86 WASM emulator + libv86.js for browser-based Linux demo
-- **Status**: [x] Used in www/v86/ (binary distribution, unmodified)
-- **Files**: `www/v86/libv86.js`, `www/v86/v86.wasm`, `www/v86/seabios.bin`, `www/v86/vgabios.bin`, `www/v86/linux.iso`
+- **Status**: [x] Used in web-ui/v86/ (binary distribution, unmodified)
+- **Files**: `web-ui/v86/libv86.js`, `web-ui/v86/v86.wasm`. Licence text and sources for everything in that folder: [NOTICE.md](web-ui/v86/NOTICE.md)
 - **Notes**: x86-to-WASM JIT, runs Linux in browser. Used for proof-of-concept.
 
 ### termux/proot-distro & PRoot
@@ -55,6 +55,11 @@ This file tracks all third-party code, projects, and references used in LightSwo
 - **What we use**: NOT USED — iPad 6 on iOS 17.7.10 is not vulnerable (targets ≤17.2.1)
 - **Status**: [x] Dropped
 
+### Linux image for v86 (`web-ui/v86/linux.iso`)
+- **URL**: https://i.copy.sh/linux.iso
+- **License**: GPL-2.0 (Linux 4.16.13, BusyBox 1.28.4), LGPL-2.1 (uClibc-ng 1.0.30)
+- **What we use**: an older copy of v86's demo image, unmodified. Sources: [NOTICE.md](web-ui/v86/NOTICE.md)
+
 ## Tools & Libraries Used (unmodified)
 
 ### ellekit
@@ -72,7 +77,7 @@ This file tracks all third-party code, projects, and references used in LightSwo
 ### SeaBIOS / VGABIOS
 - **URL**: https://www.seabios.org/
 - **License**: LGPL v3
-- **Used for**: BIOS images for v86 emulator (`seabios.bin`, `vgabios.bin`)
+- **Used for**: BIOS images for v86 emulator (`web-ui/v86/seabios.bin`, `web-ui/v86/vgabios.bin`)
 
 ## Checklist for future code additions
 

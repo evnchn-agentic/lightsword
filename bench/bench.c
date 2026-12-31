@@ -9,6 +9,7 @@
  *
  * blink: jart/blink 5d4016b, ./configure --disable-jit --disable-sockets --disable-vfs --disable-x87
  *        (the flags in journal.md), then: gmake MODE=opt o/opt/blink/blink; o/opt/blink/blink -m bench64 1
+ *        The "JIT on" row is a build without --disable-jit, run without -m. With -m it takes 240, 95 and 58 ms.
  * v86:   tar bench32, pad the tar to 1 MiB, pass it to linux.html's V86({...}) as hda: { url: 'bench.tar' },
  *        then in the page: cd /tmp; tar xf /dev/sda; ./bench32 1
  */
