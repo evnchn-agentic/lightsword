@@ -15,9 +15,9 @@ Main parts of `linux.iso`, as the running system reports them:
 | Linux 4.16.13 | [GPL-2.0](GPL-2.0.txt) | <https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.16.13.tar.xz> |
 | BusyBox 1.28.4 | [GPL-2.0](GPL-2.0.txt) | <https://busybox.net/downloads/busybox-1.28.4.tar.bz2> |
 | uClibc-ng 1.0.30 | LGPL-2.1 | <https://downloads.uclibc-ng.org/releases/1.0.30/> |
-| Buildroot, which built the image and its smaller tools | GPL-2.0 or later | <https://gitlab.com/buildroot.org/buildroot> |
+| Buildroot, which built the image | GPL-2.0 or later | <https://gitlab.com/buildroot.org/buildroot> |
 
-We did not build this image and do not have its exact configuration.
+The smaller tools in the image (hexedit, lsof and others) keep their own licences; Buildroot lists licence and source for each package. We did not build this image and do not have its exact configuration.
 
 ## v86
 
